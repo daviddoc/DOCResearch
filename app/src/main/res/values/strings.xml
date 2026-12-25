@@ -1,0 +1,69 @@
+<resources>
+    <string name="app_name">DOCResearch</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_capture">Capturar</string>
+    <string name="nav_vault">Bóveda</string>
+
+    <string name="library_subtitle">Archivo académico en Markdown local</string>
+    <string name="library_search_placeholder">Buscar título, autor, DOI o palabra clave…</string>
+    <string name="library_empty_title">Tu archivo de investigación está vacío</string>
+    <string name="library_empty_body">Extrae cualquier artículo web, DOI o PDF académico a Markdown con YAML BibTeX, resumen, palabras clave, cita APA 7 e imágenes locales.</string>
+    <string name="library_empty_cta">Capturar primer documento</string>
+    <string name="library_select_folder_cta">Vincular carpeta local</string>
+    <string name="library_folder_connected">Carpeta sincronizada: %1$s</string>
+    <string name="library_folder_internal_only">Guardado interno · Vincula una carpeta local (Obsidian/Syncthing)</string>
+
+    <string name="filter_all">Todos</string>
+    <string name="filter_article">Artículos</string>
+    <string name="filter_online">Web</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_book">Libros</string>
+
+    <string name="capture_title">Nueva extracción</string>
+    <string name="capture_subtitle">Convierte webs, DOIs o documentos en fichas Markdown autocontenidas</string>
+    <string name="capture_tab_url">URL / DOI</string>
+    <string name="capture_tab_file">PDF / Archivo</string>
+    <string name="capture_tab_text">Pegar texto</string>
+    <string name="capture_url_label">URL de la web o DOI (ej. 10.1038/…)</string>
+    <string name="capture_url_placeholder">https://… o 10.xxxx/…</string>
+    <string name="capture_paste">Pegar</string>
+    <string name="capture_pick_file">Seleccionar PDF, HTML o TXT</string>
+    <string name="capture_change_file">Cambiar documento</string>
+    <string name="capture_pdf_render_images">Capturar páginas visuales del PDF como imágenes en _assets</string>
+    <string name="capture_text_label">Contenido del artículo o extracto</string>
+    <string name="capture_text_placeholder">Pega aquí el texto del artículo (ideal para publicaciones con acceso institucional)…</string>
+    <string name="capture_source_url_optional">URL o DOI de referencia (opcional)</string>
+    <string name="capture_extract_button">Extraer a Markdown</string>
+    <string name="capture_language_rule">Idioma del resumen y palabras clave: original si está en español o inglés; traducción automática al español en cualquier otro idioma.</string>
+
+    <string name="detail_tab_reader">Ficha</string>
+    <string name="detail_tab_edit">YAML y Cita</string>
+    <string name="detail_tab_markdown">Markdown</string>
+    <string name="detail_tab_assets">Imágenes y BibTeX</string>
+    <string name="detail_copy_apa">Copiar APA 7</string>
+    <string name="detail_copy_md">Copiar Markdown</string>
+    <string name="detail_copy_bibtex">Copiar BibTeX</string>
+    <string name="detail_share_zip">Compartir ZIP (.md + imágenes)</string>
+    <string name="detail_save_changes">Guardar cambios</string>
+    <string name="detail_sync_folder">Guardar en carpeta local</string>
+    <string name="detail_delete">Eliminar ficha</string>
+    <string name="detail_delete_confirm_title">¿Eliminar esta ficha?</string>
+    <string name="detail_delete_confirm_body">Se eliminará del catálogo interno y sus archivos temporales. Si ya fue exportada a tu carpeta externa, esa copia permanecerá intacta.</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_confirm_delete">Eliminar</string>
+    <string name="action_back">Volver</string>
+
+    <string name="vault_title">Bóveda local</string>
+    <string name="vault_subtitle">Almacenamiento 100 % local compatible con Obsidian, Syncthing y escritorio</string>
+    <string name="vault_folder_card_title">Carpeta de exportación (SAF)</string>
+    <string name="vault_pick_folder">Elegir carpeta local</string>
+    <string name="vault_change_folder">Cambiar carpeta</string>
+    <string name="vault_sync_all">Exportar toda la biblioteca ahora</string>
+    <string name="vault_export_bib">Exportar bibliografía completa (.bib)</string>
+    <string name="vault_naming_rule_title">Convención de archivos</string>
+    <string name="vault_naming_rule_body">Cada documento se guarda como Apellido_Año_TituloCorto.md y sus imágenes en la subcarpeta Apellido_Año_TituloCorto_assets/ dentro del mismo directorio, con rutas relativas y cita APA 7 completa al final del documento.</string>
+    <string name="vault_theme_title">Apariencia</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Papel claro</string>
+    <string name="theme_dark">Estudio oscuro</string>
+</resources>

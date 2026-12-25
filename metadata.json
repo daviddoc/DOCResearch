@@ -1,0 +1,6 @@
+{
+  "name": "DOCResearch",
+  "description": "Investigación académica en Markdown local: extrae webs, DOIs y PDFs con frontmatter YAML tipo BibTeX, resumen, palabras clave, cita APA 7 e imágenes locales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
