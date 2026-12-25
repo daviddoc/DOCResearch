@@ -1,0 +1,137 @@
+name: DOCResearch Rolling Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rolling-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-rolling-apk:
+    name: Build & Publish Rolling APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/DOCResearch-rolling-debug.apk
+
+      - name: Build Signed Release APK (optional, when signing secrets exist)
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk release-assets/DOCResearch-rolling-release.apk
+            rm -f "$KEYSTORE_PATH"
+          else
+            echo "Release signing secrets not configured; publishing rolling debug APK only."
+          fi
+
+      - name: Generate checksums and release notes
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          RECENT_CHANGES="$(git log -n 10 --pretty=format:'- %h %s (%an)' || true)"
+
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+
+          cat <<EOF > release-notes.md
+          ## DOCResearch — Rolling Release
+
+          Compilación automática generada desde la rama \`${GITHUB_REF_NAME}\`.
+
+          - **Commit:** \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)
+          - **Fecha de compilación:** ${BUILD_DATE}
+
+          ### Últimos cambios
+          ${RECENT_CHANGES}
+
+          ### Verificación SHA-256
+          \`\`\`
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+
+          > **Nota:** Para generar también un APK \`release\` firmado automáticamente en esta rolling release, añade en *Settings → Secrets and variables → Actions* los secretos \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\` y \`KEY_PASSWORD\` (alias \`upload\`).
+          EOF
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: docresearch-apk-${{ github.run_number }}
+          path: release-assets/*
+          retention-days: 14
+
+      - name: Move rolling tag and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git tag -f rolling "$GITHUB_SHA"
+          git push -f origin refs/tags/rolling
+
+          if gh release view rolling >/dev/null 2>&1; then
+            gh release edit rolling \
+              --title "DOCResearch Rolling Release" \
+              --notes-file release-notes.md \
+              --prerelease
+            gh release upload rolling release-assets/* --clobber
+          else
+            gh release create rolling release-assets/* \
+              --title "DOCResearch Rolling Release" \
+              --notes-file release-notes.md \
+              --prerelease
+          fi
