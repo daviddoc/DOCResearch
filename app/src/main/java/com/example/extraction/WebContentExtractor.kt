@@ -28,7 +28,15 @@ private const val MIN_IMAGE_DIMENSION = 110
 class WebContentExtractor(
     private val httpClient: OkHttpClient,
     private val crossRefClient: CrossRefClient,
+    private val webViewFetcher: WebViewHtmlFetcher? = null,
 ) {
+
+    private data class DirectFetchOutcome(
+        val finalUrl: String? = null,
+        val html: String? = null,
+        val errorReason: String? = null,
+        val isDirectPdf: Boolean = false,
+    )
 
     suspend fun extractFromUrlOrDoi(
         rawInput: String,
@@ -62,14 +70,37 @@ class WebContentExtractor(
         }
 
         onStatus("Descargando página web…")
-        val fetchResult = fetchHtml(targetUrl)
+        val directOutcome = fetchHtmlDirect(targetUrl)
 
-        if (fetchResult == null) {
-            // If direct web fetch failed (e.g., publisher paywall / 403), but CrossRef succeeded,
-            // return structured metadata + abstract so the researcher still gets a valid ficha!
+        if (directOutcome.isDirectPdf) {
+            throw IllegalStateException(
+                "Esta URL apunta directamente a un archivo PDF. Descárgalo en tu dispositivo y ábrelo en la pestaña 'PDF / Archivo'."
+            )
+        }
+
+        var resolvedPair: Pair<String, String>? =
+            if (directOutcome.finalUrl != null && directOutcome.html != null) {
+                directOutcome.finalUrl to directOutcome.html
+            } else {
+                null
+            }
+
+        // Tier 2: WordPress / WordPress.com public REST API fallback (fast & clean for WP blogs)
+        if (resolvedPair == null) {
+            onStatus("Probando API pública de artículo (WordPress)…")
+            resolvedPair = fetchViaWordPressApi(targetUrl)
+        }
+
+        // Tier 3: Real Chromium WebView fallback (handles JS-rendered pages & anti-bot shields)
+        if (resolvedPair == null && webViewFetcher != null) {
+            onStatus("Renderizando página con navegador integrado…")
+            resolvedPair = webViewFetcher.fetchRenderedHtml(targetUrl)
+        }
+
+        if (resolvedPair == null) {
             if (crossRefHints != null) {
                 val fallbackBody = buildString {
-                    appendLine("> *Nota: La editorial bloqueó la descarga directa del HTML completo (posible acceso institucional o muro de pago). Se recuperaron los metadatos oficiales vía CrossRef.*")
+                    appendLine("> *Nota: No se pudo descargar el HTML completo (${directOutcome.errorReason ?: "acceso restringido"}). Se recuperaron los metadatos oficiales vía CrossRef.*")
                     if (crossRefHints.description.isNotBlank()) {
                         appendLine()
                         appendLine(crossRefHints.description)
@@ -84,13 +115,14 @@ class WebContentExtractor(
                     sourceType = SourceType.DOI,
                 )
             }
+            val detail = directOutcome.errorReason?.let { " Detalle: $it." }.orEmpty()
             throw IllegalStateException(
-                "No se pudo descargar la página (posible bloqueo o muro de pago). " +
-                    "Puedes guardar la página como PDF o pegar el texto en la pestaña 'Pegar texto'."
+                "No se pudo descargar la página.$detail " +
+                    "Comprueba la conexión o pega el contenido en la pestaña 'Pegar texto'."
             )
         }
 
-        val (finalUrl, html) = fetchResult
+        val (finalUrl, html) = resolvedPair
         val document = Jsoup.parse(html, finalUrl)
 
         val htmlMeta = extractMetaHints(document, finalUrl)
@@ -122,7 +154,6 @@ class WebContentExtractor(
             refererUrl = finalUrl,
         )
 
-        // Replace un-downloaded image tokens cleanly so no dangling tokens remain
         val downloadedTokens = downloadedAssets.map { it.placeholderToken }.toSet()
         var cleanedMarkdown = markdownWithTokens
         for (candidate in imageCandidates) {
@@ -164,36 +195,225 @@ class WebContentExtractor(
         )
     }
 
-    private fun fetchHtml(url: String): Pair<String, String>? {
+    private fun fetchHtmlDirect(url: String): DirectFetchOutcome {
         return try {
             val request = Request.Builder()
                 .url(url)
                 .header(
                     "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                 )
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
                 .header("Accept-Language", "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Upgrade-Insecure-Requests", "1")
+                .header("Sec-Fetch-Dest", "document")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Sec-Fetch-Site", "none")
+                .header("Sec-Fetch-User", "?1")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Web fetch failed with HTTP ${response.code} for $url")
-                    return null
-                }
                 val contentType = response.header("Content-Type").orEmpty()
                 if (contentType.contains("application/pdf", ignoreCase = true)) {
-                    Log.w(TAG, "URL points directly to a PDF: $url")
-                    return null
+                    return DirectFetchOutcome(isDirectPdf = true)
+                }
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Direct HTTP fetch failed with code ${response.code} for $url")
+                    return DirectFetchOutcome(errorReason = "HTTP ${response.code}")
                 }
                 val html = response.body?.string().orEmpty()
-                if (html.isBlank()) return null
-                response.request.url.toString() to html
+                if (html.isBlank()) {
+                    return DirectFetchOutcome(errorReason = "Respuesta vacía")
+                }
+                if (isBotChallengeHtml(html)) {
+                    Log.w(TAG, "Direct fetch hit bot/JS challenge for $url")
+                    return DirectFetchOutcome(errorReason = "Protección antibot / JavaScript")
+                }
+                DirectFetchOutcome(
+                    finalUrl = response.request.url.toString(),
+                    html = html,
+                )
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Error fetching URL $url", e)
+            Log.w(TAG, "Direct fetch exception for $url", e)
+            DirectFetchOutcome(errorReason = e.localizedMessage ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun isBotChallengeHtml(html: String): Boolean {
+        if (html.length < 400) return true
+        val lower = html.lowercase(Locale.US)
+        val markers = listOf(
+            "just a moment...",
+            "checking your browser",
+            "cf-browser-verification",
+            "enable javascript and cookies",
+            "attention required! | cloudflare",
+            "verifying you are human",
+        )
+        return markers.any { it in lower } && html.length < 18_000
+    }
+
+    /**
+     * Fetches clean article HTML & metadata from WordPress.com Public API or self-hosted WP REST API
+     * when direct HTML scraping is blocked.
+     */
+    private fun fetchViaWordPressApi(targetUrl: String): Pair<String, String>? {
+        val uri = runCatching { URI(targetUrl) }.getOrNull() ?: return null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        val slug = uri.path
+            ?.trim('/')
+            ?.split('/')
+            ?.lastOrNull { it.isNotBlank() }
+            ?.takeIf { it.length >= 3 && !it.endsWith(".html", ignoreCase = true) }
+            ?: return null
+
+        // 1. WordPress.com public API (covers WordPress.com hosted blogs like investigaciondocente.com)
+        fetchWordPressComPost(host, slug)?.let { return it }
+
+        // 2. Self-hosted WordPress REST API
+        fetchSelfHostedWpPost(host, slug, targetUrl)?.let { return it }
+
+        return null
+    }
+
+    private fun fetchWordPressComPost(host: String, slug: String): Pair<String, String>? {
+        val apiUrl = "https://public-api.wordpress.com/rest/v1.1/sites/$host/posts/slug:$slug"
+        return try {
+            val request = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "DOCResearch/1.0")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
+                val json = JSONObject(body)
+                val title = json.optString("title", "")
+                val contentHtml = json.optString("content", "")
+                if (contentHtml.isBlank()) return null
+
+                val postUrl = json.optString("URL", "https://$host/$slug/")
+                val date = json.optString("date", "")
+                val author = json.optJSONObject("author")?.optString("name", "").orEmpty()
+                val excerpt = json.optString("excerpt", "").replace(Regex("<[^>]+>"), " ").trim()
+                val featuredImg = json.optString("featured_image", "")
+
+                val tagsObj = json.optJSONObject("tags")
+                val tagNames = mutableListOf<String>()
+                tagsObj?.keys()?.forEach { key ->
+                    tagsObj.optJSONObject(key)?.optString("name")?.takeIf { it.isNotBlank() }?.let {
+                        tagNames += it
+                    }
+                }
+
+                val syntheticHtml = buildSyntheticWpDocument(
+                    title = title,
+                    author = author,
+                    date = date,
+                    siteName = host,
+                    excerpt = excerpt,
+                    keywords = tagNames,
+                    featuredImage = featuredImg,
+                    bodyHtml = contentHtml,
+                )
+                postUrl to syntheticHtml
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "WordPress.com API fallback skipped for $host/$slug: ${e.message}")
             null
         }
+    }
+
+    private fun fetchSelfHostedWpPost(host: String, slug: String, originalUrl: String): Pair<String, String>? {
+        val apiUrl = "https://$host/wp-json/wp/v2/posts?slug=$slug&_embed=1"
+        return try {
+            val request = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "DOCResearch/1.0")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
+                val arr = JSONArray(body)
+                if (arr.length() == 0) return null
+                val post = arr.optJSONObject(0) ?: return null
+
+                val title = post.optJSONObject("title")?.optString("rendered", "").orEmpty()
+                val contentHtml = post.optJSONObject("content")?.optString("rendered", "").orEmpty()
+                if (contentHtml.isBlank()) return null
+
+                val postUrl = post.optString("link", originalUrl)
+                val date = post.optString("date", "")
+                val excerpt = post.optJSONObject("excerpt")?.optString("rendered", "").orEmpty()
+                    .replace(Regex("<[^>]+>"), " ").trim()
+                val author = post.optJSONObject("_embedded")
+                    ?.optJSONArray("author")
+                    ?.optJSONObject(0)
+                    ?.optString("name", "")
+                    .orEmpty()
+                val featuredImg = post.optJSONObject("_embedded")
+                    ?.optJSONArray("wp:featuredmedia")
+                    ?.optJSONObject(0)
+                    ?.optString("source_url", "")
+                    .orEmpty()
+
+                val syntheticHtml = buildSyntheticWpDocument(
+                    title = title,
+                    author = author,
+                    date = date,
+                    siteName = host,
+                    excerpt = excerpt,
+                    keywords = emptyList(),
+                    featuredImage = featuredImg,
+                    bodyHtml = contentHtml,
+                )
+                postUrl to syntheticHtml
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Self-hosted WP API fallback skipped for $host/$slug: ${e.message}")
+            null
+        }
+    }
+
+    private fun buildSyntheticWpDocument(
+        title: String,
+        author: String,
+        date: String,
+        siteName: String,
+        excerpt: String,
+        keywords: List<String>,
+        featuredImage: String,
+        bodyHtml: String,
+    ): String {
+        fun esc(s: String): String = s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
+        val cleanTitle = Jsoup.parse(title).text()
+        val heroTag = if (featuredImage.startsWith("http")) {
+            """<figure><img src="${esc(featuredImage)}" alt="${esc(cleanTitle)}" /></figure>"""
+        } else {
+            ""
+        }
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <title>${esc(cleanTitle)}</title>
+              <meta property="og:title" content="${esc(cleanTitle)}" />
+              <meta property="og:site_name" content="${esc(siteName)}" />
+              <meta name="author" content="${esc(author)}" />
+              <meta property="article:published_time" content="${esc(date)}" />
+              <meta name="description" content="${esc(excerpt)}" />
+              <meta name="keywords" content="${esc(keywords.joinToString(", "))}" />
+            </head>
+            <body>
+              <article>
+                $heroTag
+                $bodyHtml
+              </article>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun extractMetaHints(doc: Document, url: String): RawMetaHints {

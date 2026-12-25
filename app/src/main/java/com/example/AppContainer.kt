@@ -9,6 +9,7 @@ import com.example.data.local.VaultPreferences
 import com.example.extraction.CrossRefClient
 import com.example.extraction.PdfAssetExtractor
 import com.example.extraction.WebContentExtractor
+import com.example.extraction.WebViewHtmlFetcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +30,8 @@ class AppContainer(context: Context) {
     }
 
     private val crossRefClient by lazy { CrossRefClient(httpClient) }
-    private val webExtractor by lazy { WebContentExtractor(httpClient, crossRefClient) }
+    private val webViewFetcher by lazy { WebViewHtmlFetcher(appContext) }
+    private val webExtractor by lazy { WebContentExtractor(httpClient, crossRefClient, webViewFetcher) }
     private val pdfExtractor by lazy { PdfAssetExtractor(appContext) }
     private val aiService by lazy { AcademicAiService() }
     private val vaultStorage by lazy { LocalVaultStorage(appContext) }
